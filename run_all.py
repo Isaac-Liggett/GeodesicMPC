@@ -20,6 +20,8 @@ from environment import SimpleNav2D
 from world_model import WorldModel, train_world_model, compute_jacobian, compute_metric
 from geodesic import geodesic_energy, straight_line_path, NeuralGeodesicPlanner, WaypointGeodesicPlanner
 
+from torch.utils.tensorboard import SummaryWriter
+import time
 
 # ──────────────────────────── Configuration ────────────────────────────
 
@@ -40,15 +42,17 @@ EPOCHS = 500
 BATCH_SIZE = 512
 LR = 1e-3
 
-# Geodesic
+# Waypoint Planner
 N_WAYPOINTS = 20
-GEO_STEPS = 1000
-GEO_LR = 1e-3
+WP_STEPS = 1000
+WP_LR = 1e-3
 EPS = 1e-4
 
 # Neural Planner
 N_GEO_TRAIN_SAMPLES = 2048
 GEO_EPOCHS = 20
+
+LAMBDA = 0.5
 
 # ──────────────────────────── Utilities ────────────────────────────────
 
@@ -75,6 +79,9 @@ def make_figure_style():
         "lines.linewidth": 2,
     })
 
+# TensorBoard
+
+writer = SummaryWriter(log_dir=f'runs/{time.strftime("%Y%m%d_%H%M%S")}_seed{SEED}_lambda{LAMBDA:.3f}_{ENV_INFO.replace(",", "-")}')
 
 # ──────────────────────────── Training ────────────────────────────────
 
@@ -207,13 +214,22 @@ def test2_geodesic_vs_straight(model: WorldModel, waypoint_planner: WaypointGeod
         import time
         # Compute waypoint geodesic
         t0 = time.perf_counter()
-        wp_action, wp_info = waypoint_planner.plan_and_execute(s_start, s_goal)
+        wp_action, wp_info = waypoint_planner.plan_and_execute(s_start, s_goal, lambda_goal=LAMBDA)
         t_wp = time.perf_counter() - t0
 
         # Compute neural geodesic
         t0 = time.perf_counter()
-        n_action, n_info = neural_planner.plan_and_execute(s_start, s_goal)
+        n_action, n_info = neural_planner.plan_and_execute(s_start, s_goal, lambda_goal=LAMBDA)
         t_nn = time.perf_counter() - t0
+
+        # tensorboard logging
+        writer.add_scalar(f"test2/pair{idx+1}/waypoint_loss_total", torch.tensor([wp_info['history']['total']]), idx)
+        writer.add_scalar(f"test2/pair{idx+1}/waypoint_loss_path", torch.tensor([wp_info['history']['path_loss']]), idx)
+        writer.add_scalar(f"test2/pair{idx+1}/waypoint_loss_boundary", torch.tensor([wp_info['history']['boundary_loss']]), idx)
+
+        writer.add_scalar(f"test2/pair{idx+1}/neural_loss_total", torch.tensor([n_info['history']['total']]), idx)
+        writer.add_scalar(f"test2/pair{idx+1}/neural_loss_path", torch.tensor([n_info['history']['path_loss']]), idx)
+        writer.add_scalar(f"test2/pair{idx+1}/neural_loss_boundary", torch.tensor([n_info['history']['boundary_loss']]), idx)
 
         # Straight line
         sl_path = straight_line_path(s_start, s_goal, N_WAYPOINTS)

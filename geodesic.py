@@ -171,7 +171,8 @@ class WaypointGeodesicPlanner(GeodesicPlanner):
             waypoints = all_pts[1:].clone().detach().requires_grad_(True)
 
         optimizer = torch.optim.Adam([waypoints], lr=lr)
-        energy_history = []
+        history = {"path_energy": [], "boundary_energy": [], "total": []}
+
         best_energy = float('inf')
         patience_counter = 0
 
@@ -188,9 +189,8 @@ class WaypointGeodesicPlanner(GeodesicPlanner):
                     lambda s: self.model(s, zero_action),
                     pts[i].detach()
                 )
-                Jt_delta = vjp_fn(delta)[0]
-                energy = energy + (Jt_delta ** 2).sum()
-            energy = energy / N
+                vJ = vjp_fn(delta)[0]
+                energy += torch.norm(vJ, 2) ** 2
 
             # Riemannian boundary term: λ ||J(s_N, 0)^T (s_N - s_goal)||²
             _, vjp_fn_T = torch.func.vjp(
@@ -198,14 +198,17 @@ class WaypointGeodesicPlanner(GeodesicPlanner):
                 waypoints[-1].detach()
             )
             Jt_delta_T = vjp_fn_T(waypoints[-1] - s_goal)[0]
-            boundary = lambda_goal * (Jt_delta_T ** 2).sum()
+            boundary = lambda_goal * (torch.norm(Jt_delta_T, 2) ** 2)
+
+            history["path_energy"].append(energy.item())
+            history["boundary_energy"].append(boundary.item())
 
             loss = energy + boundary
             loss.backward()
             optimizer.step()
 
             current_energy = loss.item()
-            energy_history.append(current_energy)
+            history["total"].append(current_energy)
 
             if verbose and (step % 200 == 0 or step == n_steps - 1):
                 print(f"    Step {step:4d} | Energy: {energy.item():.6f} | Boundary: {boundary.item():.6f}")
@@ -227,14 +230,7 @@ class WaypointGeodesicPlanner(GeodesicPlanner):
         self._waypoints = waypoints.detach().clone()
         action = self._action_from_waypoint(s_start, waypoints[0].detach())
 
-        info = {
-            "energy_history": energy_history,
-            "converged": patience_counter >= patience,
-            "steps_taken": step + 1,
-            "path": final_path,
-        }
-
-        return action, info
+        return action, {"history": history, "path": final_path}
 
 # --- Neural Geodesic Planner ---
 
@@ -290,7 +286,7 @@ class NeuralGeodesicPlanner(GeodesicPlanner):
 
         zero_action = self.zero_action.to(device)
         optimizer = torch.optim.Adam(self.policy.parameters(), lr=lr)
-        history = []
+        history = {"total": [], "path_energy": [], "boundary_energy": []}
 
         best_loss = float('inf')
         patience_counter = 0
@@ -313,8 +309,8 @@ class NeuralGeodesicPlanner(GeodesicPlanner):
                     lambda s: self.model(s, zero_action),
                     s_curr.detach()
                 )
-                Jt_delta = vjp_fn(delta_s)[0]
-                loss = loss + (Jt_delta ** 2).sum() / T
+                vJ = vjp_fn(delta_s)[0]
+                loss += torch.norm(vJ, 2) ** 2
 
                 s_curr = s_next
 
@@ -324,14 +320,19 @@ class NeuralGeodesicPlanner(GeodesicPlanner):
                 s_curr.detach()
             )
             Jt_delta_T = vjp_fn_T(s_curr - s_goal)[0]
-            loss = loss + lambda_goal * (Jt_delta_T ** 2).sum()
+
+            history["path_energy"].append(loss.item())
+
+            loss += lambda_goal * torch.norm(Jt_delta_T, 2) ** 2
+
+            history["boundary_energy"].append(lambda_goal * torch.norm(Jt_delta_T, 2) ** 2)
 
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
 
             current_loss = loss.item()
-            history.append(current_loss)
+            history["total"].append(current_loss)
 
             if verbose and (step % 50 == 0 or step == n_steps - 1):
                 print(f"    Step {step:4d} | Loss: {current_loss:.6f}")

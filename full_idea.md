@@ -70,8 +70,12 @@ This is now just the squared euclidean norm of a jacobian vector product which i
 
 Using this energy functional representation I derive a neural network loss function which respects both the energy and distance to goal. 
 
-$$ L = \int_{t_0}^{t_1} ||J^T \delta_s||_2^2 \space dt + \lambda (s_t - s_g)^2$$
+$$ L = \int_{t_0}^{t_1} ||J^T \delta_s||_2^2 \space dt + \lambda ||s_t - s_g||^2$$
 
 This loss function is interesting because for any discrete path the integral turns into a summation and the derivative is easy enough to compute but the second term which penalises based on euclidean distance to goal acts as a constraint. Moreover, the lambda hyperparameter acts as a term to encourage or discourage extra planning and I believe can be engineered to dynamically choose how many steps ahead to plan before executing action sequences.
 
-$$ L = \int_{t_0}^{t_1} ||J^T \delta_s||_2^2 \space dt + \lambda (s_t - s_g)^2$$
+$$ L = \sum_{t_0}^{t_T} ||J^T \delta_s||_2^2 \space dt + \lambda ||s_t - s_g||^2$$
+
+This formulation allows for the path energy to be easily calculated via a vector jacobian product which has significant performance benefits for the algorithm itself.
+
+$$ ||J^T \delta_s||_2^2 = ||(\delta_s^T J)^T||_2^2 = \delta_s^T JJ^T \delta_s $$
